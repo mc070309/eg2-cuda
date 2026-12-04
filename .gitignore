@@ -1,0 +1,40 @@
+# Build directories & artifacts
+build/
+build-*/
+out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+*.ninja
+
+# Compiled binaries & libraries
+*.exe
+*.dll
+*.so
+*.dylib
+*.lib
+*.a
+*.obj
+*.o
+*.pdb
+*.exp
+*.ilk
+
+# Model weights & temporary benchmark files
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.pth
+tmp_*.txt
+llama_ref_*.txt
+
+# Python & IDE
+__pycache__/
+*.pyc
+.vscode/
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
