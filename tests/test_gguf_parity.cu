@@ -91,10 +91,10 @@ int main(int argc, char** argv) {
         eg2::LoadOptions lopts_bb, lopts_mm;
         if (mxfp8_only) {
             lopts_bb = {false, false, true}; // Backbone: pure Blackwell MXFP8
-            lopts_mm = {false, true, false}; // Vision/Audio towers: pure FP8
+            lopts_mm = {false, true, true};  // Vision: pure MXFP8, Audio: pure FP8
         } else {
             lopts_bb = {true, true, true};
-            lopts_mm = {true, true, false};
+            lopts_mm = {true, true, true};
         }
         eg2::LoadedModel model = eg2::load_backbone_gguf(backbone_path, lopts_bb);
         if (!mmproj_path.empty()) {
@@ -235,12 +235,19 @@ int main(int argc, char** argv) {
             v_req[0].chunks.push_back(eg2::InputChunk::make_image(img.data(), 240, 240, false));
             auto m_vis = compare_emb(eng_bf.encode(v_req, mrl_dim), eng_mx.encode(v_req, mrl_dim));
 
-            // Also isolate Vision-only FP8 (with BF16 backbone) to measure pure 12L VisionTower FP8 fidelity
-            auto w_vonly = model.weights;
-            w_vonly.backbone.per_layer_model_proj_fp8 = {};
-            w_vonly.backbone.per_layer_model_proj_mxfp8 = {};
-            eg2::EG2Engine eng_vonly(model.cfg, w_vonly, opts_fp8);
-            auto m_vis_only = compare_emb(eng_bf.encode(v_req, mrl_dim), eng_vonly.encode(v_req, mrl_dim));
+            // Isolate Vision-only Per-Tensor FP8 vs Blackwell MXFP8 (+ BF16 Backbone)
+            auto w_vfp8 = model.weights;
+            w_vfp8.backbone.per_layer_model_proj_fp8 = {};
+            w_vfp8.backbone.per_layer_model_proj_mxfp8 = {};
+            w_vfp8.vision.layers[0].qkv_mxfp8 = {};
+            eg2::EG2Engine eng_vfp8(model.cfg, w_vfp8, opts_fp8);
+            auto m_vis_fp8 = compare_emb(eng_bf.encode(v_req, mrl_dim), eng_vfp8.encode(v_req, mrl_dim));
+
+            auto w_vmx = model.weights;
+            w_vmx.backbone.per_layer_model_proj_fp8 = {};
+            w_vmx.backbone.per_layer_model_proj_mxfp8 = {};
+            eg2::EG2Engine eng_vmx(model.cfg, w_vmx, opts_fp8);
+            auto m_vis_mx = compare_emb(eng_bf.encode(v_req, mrl_dim), eng_vmx.encode(v_req, mrl_dim));
 
             std::vector<eg2::MultimodalRequest> a_req(1);
             a_req[0].chunks.push_back(eg2::InputChunk::make_text(token_ids.data(), n_txt));
@@ -253,16 +260,18 @@ int main(int argc, char** argv) {
             mm_req[0].chunks.push_back(eg2::InputChunk::make_audio(mel.data(), 200, 128, false));
             auto m_mm = compare_emb(eng_bf.encode(mm_req, mrl_dim), eng_mx.encode(mm_req, mrl_dim));
 
-            std::printf("\nMultimodal End-to-End (36 Deep Layers) Full-Stack FP8/MXFP8 vs BF16:\n");
-            std::printf("  12L Vision FP8 (+ BF16 Backbone): cosine = %.6f, max_abs = %.5f\n",
-                        m_vis_only.cosine, m_vis_only.max_abs);
-            std::printf("  Text + 240x240 Vision (12L+24L) : cosine = %.6f, max_abs = %.5f, ||v|| = %.6f\n",
+            std::printf("\nMultimodal End-to-End Full-Stack MXFP8/FP8 vs BF16:\n");
+            std::printf("  Vision Per-Tensor FP8 (+ BF16 BB): cosine = %.6f, max_abs = %.5f\n",
+                        m_vis_fp8.cosine, m_vis_fp8.max_abs);
+            std::printf("  Vision Blackwell MXFP8 (+BF16 BB): cosine = %.6f, max_abs = %.5f\n",
+                        m_vis_mx.cosine, m_vis_mx.max_abs);
+            std::printf("  Text + 240x240 Vision (MXFP8 E2E): cosine = %.6f, max_abs = %.5f, ||v|| = %.6f\n",
                         m_vis.cosine, m_vis.max_abs, m_vis.l2_got);
-            std::printf("  Text + 200f Audio    (12L+24L)  : cosine = %.6f, max_abs = %.5f, ||v|| = %.6f\n",
+            std::printf("  Text + 200f Audio    (FP8+MX E2E): cosine = %.6f, max_abs = %.5f, ||v|| = %.6f\n",
                         m_aud.cosine, m_aud.max_abs, m_aud.l2_got);
-            std::printf("  3-Modality Combined             : cosine = %.6f, max_abs = %.5f, ||v|| = %.6f\n",
+            std::printf("  3-Modality Combined   (Full E2E) : cosine = %.6f, max_abs = %.5f, ||v|| = %.6f\n",
                         m_mm.cosine, m_mm.max_abs, m_mm.l2_got);
-            if (!(m_vis_only.cosine > 0.95 && m_aud.cosine > 0.95 && m_mm.cosine > 0.93)) {
+            if (!(m_vis_mx.cosine > 0.98 && m_aud.cosine > 0.95 && m_mm.cosine > 0.97)) {
                 std::fprintf(stderr, "MULTIMODAL PARITY FAILURE!\n");
                 return 3;
             }

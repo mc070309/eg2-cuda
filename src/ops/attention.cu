@@ -1292,10 +1292,10 @@ __global__ void varlen_flash_attn_fp8_kernel(
             float amax0 = 0.0f, amax1 = 0.0f;
             #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                v0[2 * j]     = o_frag[dn0 + j][0] * out_s0;
-                v0[2 * j + 1] = o_frag[dn0 + j][1] * out_s0;
-                v1[2 * j]     = o_frag[dn0 + j][2] * out_s1;
-                v1[2 * j + 1] = o_frag[dn0 + j][3] * out_s1;
+                v0[2 * j]     = clamp_if(o_frag[dn0 + j][0] * out_s0, out_clamp);
+                v0[2 * j + 1] = clamp_if(o_frag[dn0 + j][1] * out_s0, out_clamp);
+                v1[2 * j]     = clamp_if(o_frag[dn0 + j][2] * out_s1, out_clamp);
+                v1[2 * j + 1] = clamp_if(o_frag[dn0 + j][3] * out_s1, out_clamp);
                 amax0 = fmaxf(amax0, fmaxf(fabsf(v0[2 * j]), fabsf(v0[2 * j + 1])));
                 amax1 = fmaxf(amax1, fmaxf(fabsf(v1[2 * j]), fabsf(v1[2 * j + 1])));
             }
@@ -1661,10 +1661,10 @@ __global__ void varlen_flash_attn_fp8_splitd_kernel(
             float amax0 = 0.0f, amax1 = 0.0f;
             #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                v0[2 * j]     = o_frag[dn0 + j][0] * out_s0;
-                v0[2 * j + 1] = o_frag[dn0 + j][1] * out_s0;
-                v1[2 * j]     = o_frag[dn0 + j][2] * out_s1;
-                v1[2 * j + 1] = o_frag[dn0 + j][3] * out_s1;
+                v0[2 * j]     = clamp_if(o_frag[dn0 + j][0] * out_s0, out_clamp);
+                v0[2 * j + 1] = clamp_if(o_frag[dn0 + j][1] * out_s0, out_clamp);
+                v1[2 * j]     = clamp_if(o_frag[dn0 + j][2] * out_s1, out_clamp);
+                v1[2 * j + 1] = clamp_if(o_frag[dn0 + j][3] * out_s1, out_clamp);
                 amax0 = fmaxf(amax0, fmaxf(fabsf(v0[2 * j]), fabsf(v0[2 * j + 1])));
                 amax1 = fmaxf(amax1, fmaxf(fabsf(v1[2 * j]), fabsf(v1[2 * j + 1])));
             }
@@ -1979,9 +1979,9 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
     int32_t         head_dim,
     float           attn_scale,
     int32_t         window_half,
-    cudaStream_t    stream) {
+    cudaStream_t    stream,
+    ClampRange      out_clamp) {
     if (batch_size <= 0 || max_seqlen <= 0) return;
-    const ClampRange no_clamp = ClampRange::none();
 
     if (head_dim == 64 || head_dim == 128) {
         constexpr int kBr = 64;
@@ -1990,11 +1990,11 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
         if (head_dim == 64) {
             varlen_flash_attn_fp8_kernel<64, 64, true><<<grid, kThreads, 0, stream>>>(
                 q, k, v, q_scale, k_scale, v_scale, cu_seqlens, nullptr, out_fp8, out_sf,
-                num_heads, num_kv_heads, attn_scale, window_half, no_clamp);
+                num_heads, num_kv_heads, attn_scale, window_half, out_clamp);
         } else {
             varlen_flash_attn_fp8_kernel<128, 64, true><<<grid, kThreads, 0, stream>>>(
                 q, k, v, q_scale, k_scale, v_scale, cu_seqlens, nullptr, out_fp8, out_sf,
-                num_heads, num_kv_heads, attn_scale, window_half, no_clamp);
+                num_heads, num_kv_heads, attn_scale, window_half, out_clamp);
         }
     } else if (head_dim == 256) {
         if (max_seqlen <= 32) {
@@ -2005,7 +2005,7 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
             dim3 grid((max_seqlen + kBr - 1) / kBr, num_heads, batch_size);
             varlen_flash_attn_fp8_splitd_kernel<256, kQGroups, kDSlices, kBc, true><<<grid, kThreads, kSmem, stream>>>(
                 q, k, v, q_scale, k_scale, v_scale, cu_seqlens, nullptr, out_fp8, out_sf,
-                num_heads, num_kv_heads, attn_scale, window_half, no_clamp);
+                num_heads, num_kv_heads, attn_scale, window_half, out_clamp);
         } else {
             constexpr int kQGroups = 2, kDSlices = 2, kBc = 64;
             constexpr int kBr = kQGroups * 16;
@@ -2014,7 +2014,7 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
             dim3 grid((max_seqlen + kBr - 1) / kBr, num_heads, batch_size);
             varlen_flash_attn_fp8_splitd_kernel<256, kQGroups, kDSlices, kBc, true><<<grid, kThreads, kSmem, stream>>>(
                 q, k, v, q_scale, k_scale, v_scale, cu_seqlens, nullptr, out_fp8, out_sf,
-                num_heads, num_kv_heads, attn_scale, window_half, no_clamp);
+                num_heads, num_kv_heads, attn_scale, window_half, out_clamp);
         }
     } else if (head_dim == 512) {
         if (max_seqlen <= 32) {
@@ -2025,7 +2025,7 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
             dim3 grid((max_seqlen + kBr - 1) / kBr, num_heads, batch_size);
             varlen_flash_attn_fp8_splitd_kernel<512, kQGroups, kDSlices, kBc, true><<<grid, kThreads, kSmem, stream>>>(
                 q, k, v, q_scale, k_scale, v_scale, cu_seqlens, nullptr, out_fp8, out_sf,
-                num_heads, num_kv_heads, attn_scale, window_half, no_clamp);
+                num_heads, num_kv_heads, attn_scale, window_half, out_clamp);
         } else {
             constexpr int kQGroups = 2, kDSlices = 4, kBc = 64;
             constexpr int kBr = kQGroups * 16;
@@ -2042,7 +2042,7 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
             dim3 grid((max_seqlen + kBr - 1) / kBr, num_heads, batch_size);
             varlen_flash_attn_fp8_splitd_kernel<512, kQGroups, kDSlices, kBc, true><<<grid, kThreads, kSmem, stream>>>(
                 q, k, v, q_scale, k_scale, v_scale, cu_seqlens, nullptr, out_fp8, out_sf,
-                num_heads, num_kv_heads, attn_scale, window_half, no_clamp);
+                num_heads, num_kv_heads, attn_scale, window_half, out_clamp);
         }
     } else {
         throw std::invalid_argument("Unsupported head_dim in varlen_bidirectional_flash_attn_fp8_mxfp8_out");

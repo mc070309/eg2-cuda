@@ -179,7 +179,9 @@ std::vector<std::vector<float>> EG2Engine::encode_pipelined(
 
         if (!plan.vision_items.empty()) {
             slot.wait_h2d_on(streams_.vision());
-            if (opts_.enable_fp8 && weights_.vision.has_fp8()) {
+            if (opts_.enable_fp8 && weights_.vision.has_mxfp8()) {
+                vision_.forward_mxfp8(plan.vision_items, d_inp, vision_arena_, streams_.vision());
+            } else if (opts_.enable_fp8 && weights_.vision.has_fp8()) {
                 vision_.forward_fp8(plan.vision_items, d_inp, vision_arena_, streams_.vision());
             } else {
                 vision_.forward(plan.vision_items, d_inp, vision_arena_, streams_.vision());

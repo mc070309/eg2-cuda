@@ -166,6 +166,7 @@ void launch_varlen_bidirectional_flash_attn_fp8_mxfp8_out(
     int32_t         head_dim,
     float           attn_scale,
     int32_t         window_half,
-    cudaStream_t    stream);
+    cudaStream_t    stream,
+    ClampRange      out_clamp = ClampRange::none());
 
 } // namespace eg2

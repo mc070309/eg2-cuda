@@ -345,9 +345,13 @@ void load_mmproj_gguf(const std::string& mmproj_path, LoadedModel& model, const 
                     }
                 }
             }
-            auto pp_res = upload_linear_matrix(model, patch_hwc, D, P * P * 3, opts, false, stream);
-            vw.patch_proj_w   = pp_res.bf16_ptr;
-            vw.patch_proj_fp8 = pp_res.fp8;
+            // Keep patch_embd stem (1.18 MB, <0.4% of ViT FLOPs) in BF16 to preserve Gabor filter cancellation fidelity.
+            // For Vision transformer layers in production MXFP8 mode (!build_bf16 && build_mxfp8), skip duplicate scalar FP8.
+            LoadOptions vis_opts = opts;
+            if (!opts.build_bf16 && opts.build_mxfp8) {
+                vis_opts.build_fp8 = false;
+            }
+            vw.patch_proj_w = upload_bf16_vec(model, patch_hwc, stream);
 
             // Split 2D lookup pos embeddings into pos_tbl_x and pos_tbl_y
             const auto& pos_info = gguf.tensor_info("v.position_embd.weight");
@@ -375,9 +379,10 @@ void load_mmproj_gguf(const std::string& mmproj_path, LoadedModel& model, const 
                 const std::string v_n = fmt_blk("v", i, "attn_v.weight");
                 auto qkv_res = upload_linear_matrix(
                     model, concat3_bf16(gguf.read_tensor_bf16(q_n), gguf.read_tensor_bf16(k_n), gguf.read_tensor_bf16(v_n)),
-                    qkv_rows, D, opts, false, stream);
-                lw.qkv_w   = qkv_res.bf16_ptr;
-                lw.qkv_fp8 = qkv_res.fp8;
+                    qkv_rows, D, vis_opts, true, stream);
+                lw.qkv_w     = qkv_res.bf16_ptr;
+                lw.qkv_fp8   = qkv_res.fp8;
+                lw.qkv_mxfp8 = qkv_res.mxfp8;
                 lw.qkv_in_clamp = read_clamp_range(gguf, q_n, true);
                 lw.q_out_clamp  = read_clamp_range(gguf, q_n, false);
                 lw.k_out_clamp  = read_clamp_range(gguf, k_n, false);
@@ -387,9 +392,10 @@ void load_mmproj_gguf(const std::string& mmproj_path, LoadedModel& model, const 
                 lw.k_norm = upload_optional_bf16(model, gguf, fmt_blk("v", i, "attn_k_norm.weight"), stream);
 
                 const std::string o_n = fmt_blk("v", i, "attn_out.weight");
-                auto o_res = upload_linear_matrix(model, gguf.read_tensor_bf16(o_n), D, D, opts, false, stream);
+                auto o_res = upload_linear_matrix(model, gguf.read_tensor_bf16(o_n), D, D, vis_opts, true, stream);
                 lw.o_w         = o_res.bf16_ptr;
                 lw.o_fp8       = o_res.fp8;
+                lw.o_mxfp8     = o_res.mxfp8;
                 lw.o_in_clamp  = read_clamp_range(gguf, o_n, true);
                 lw.o_out_clamp = read_clamp_range(gguf, o_n, false);
 
@@ -400,17 +406,19 @@ void load_mmproj_gguf(const std::string& mmproj_path, LoadedModel& model, const 
                 const std::string u_n = fmt_blk("v", i, "ffn_up.weight");
                 auto gu_res = upload_linear_matrix(
                     model, concat_bf16(gguf.read_tensor_bf16(g_n), gguf.read_tensor_bf16(u_n)),
-                    2 * D_ff, D, opts, false, stream);
+                    2 * D_ff, D, vis_opts, true, stream);
                 lw.gate_up_w        = gu_res.bf16_ptr;
                 lw.gate_up_fp8      = gu_res.fp8;
+                lw.gate_up_mxfp8    = gu_res.mxfp8;
                 lw.gate_up_in_clamp = read_clamp_range(gguf, g_n, true);
                 lw.gate_out_clamp   = read_clamp_range(gguf, g_n, false);
                 lw.up_out_clamp     = read_clamp_range(gguf, u_n, false);
 
                 const std::string d_n = fmt_blk("v", i, "ffn_down.weight");
-                auto dn_res = upload_linear_matrix(model, gguf.read_tensor_bf16(d_n), D, D_ff, opts, false, stream);
+                auto dn_res = upload_linear_matrix(model, gguf.read_tensor_bf16(d_n), D, D_ff, vis_opts, true, stream);
                 lw.down_w         = dn_res.bf16_ptr;
                 lw.down_fp8       = dn_res.fp8;
+                lw.down_mxfp8     = dn_res.mxfp8;
                 lw.down_in_clamp  = read_clamp_range(gguf, d_n, true);
                 lw.down_out_clamp = read_clamp_range(gguf, d_n, false);
 

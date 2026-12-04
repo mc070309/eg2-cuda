@@ -363,7 +363,9 @@ __global__ void postnorm_res_prenorm_mxfp8_vec4_kernel(
     int32_t                  dim,
     int32_t                  k_tiles,
     float                    eps,
-    float                    layer_out_scale) {
+    float                    layer_out_scale,
+    ClampRange               sub_clamp,
+    ClampRange               next_clamp) {
 
     const int row = blockIdx.x;
     const int col = threadIdx.x * 4;
@@ -385,6 +387,10 @@ __global__ void postnorm_res_prenorm_mxfp8_vec4_kernel(
     const __nv_bfloat162* sp = reinterpret_cast<const __nv_bfloat162*>(&raw_sub);
     float2 s01 = __bfloat1622float2(sp[0]);
     float2 s23 = __bfloat1622float2(sp[1]);
+    if (sub_clamp.enabled) {
+        s01.x = clamp_if(s01.x, sub_clamp); s01.y = clamp_if(s01.y, sub_clamp);
+        s23.x = clamp_if(s23.x, sub_clamp); s23.y = clamp_if(s23.y, sub_clamp);
+    }
 
     if (w_post != nullptr) {
         float sq_post = (s01.x * s01.x + s01.y * s01.y) + (s23.x * s23.x + s23.y * s23.y);
@@ -423,6 +429,10 @@ __global__ void postnorm_res_prenorm_mxfp8_vec4_kernel(
         u0 *= rsqrt_next * w01.x; u1 *= rsqrt_next * w01.y;
         u2 *= rsqrt_next * w23.x; u3 *= rsqrt_next * w23.y;
     }
+    if (next_clamp.enabled) {
+        u0 = clamp_if(u0, next_clamp); u1 = clamp_if(u1, next_clamp);
+        u2 = clamp_if(u2, next_clamp); u3 = clamp_if(u3, next_clamp);
+    }
 
     const float local_max = fmaxf(fmaxf(fabsf(u0), fabsf(u1)), fmaxf(fabsf(u2), fabsf(u3)));
     const uint8_t e       = mxfp8_amax_to_ue8m0(group8_max(local_max));
@@ -445,7 +455,10 @@ __global__ void fused_geglu_mxfp8_vec4_kernel(
     int32_t                  padded_rows,
     int32_t                  d_ff,
     int32_t                  k_blks,
-    int32_t                  k_tiles) {
+    int32_t                  k_tiles,
+    ClampRange               gate_clamp,
+    ClampRange               up_clamp,
+    ClampRange               out_clamp) {
 
     const int32_t g8_global = (blockIdx.x * blockDim.x + threadIdx.x) >> 3;
     const int32_t t8        = threadIdx.x & 7;
@@ -469,13 +482,26 @@ __global__ void fused_geglu_mxfp8_vec4_kernel(
     const uint2 raw_u = *reinterpret_cast<const uint2*>(row_ptr + d_ff + col);
     const __nv_bfloat162* gp = reinterpret_cast<const __nv_bfloat162*>(&raw_g);
     const __nv_bfloat162* up = reinterpret_cast<const __nv_bfloat162*>(&raw_u);
-    const float2 g01 = __bfloat1622float2(gp[0]), g23 = __bfloat1622float2(gp[1]);
-    const float2 u01 = __bfloat1622float2(up[0]), u23 = __bfloat1622float2(up[1]);
+    float2 g01 = __bfloat1622float2(gp[0]), g23 = __bfloat1622float2(gp[1]);
+    float2 u01 = __bfloat1622float2(up[0]), u23 = __bfloat1622float2(up[1]);
 
-    const float y0 = gelu_tanh_approx(g01.x) * u01.x;
-    const float y1 = gelu_tanh_approx(g01.y) * u01.y;
-    const float y2 = gelu_tanh_approx(g23.x) * u23.x;
-    const float y3 = gelu_tanh_approx(g23.y) * u23.y;
+    if (gate_clamp.enabled) {
+        g01.x = clamp_if(g01.x, gate_clamp); g01.y = clamp_if(g01.y, gate_clamp);
+        g23.x = clamp_if(g23.x, gate_clamp); g23.y = clamp_if(g23.y, gate_clamp);
+    }
+    if (up_clamp.enabled) {
+        u01.x = clamp_if(u01.x, up_clamp); u01.y = clamp_if(u01.y, up_clamp);
+        u23.x = clamp_if(u23.x, up_clamp); u23.y = clamp_if(u23.y, up_clamp);
+    }
+
+    float y0 = gelu_tanh_approx(g01.x) * u01.x;
+    float y1 = gelu_tanh_approx(g01.y) * u01.y;
+    float y2 = gelu_tanh_approx(g23.x) * u23.x;
+    float y3 = gelu_tanh_approx(g23.y) * u23.y;
+    if (out_clamp.enabled) {
+        y0 = clamp_if(y0, out_clamp); y1 = clamp_if(y1, out_clamp);
+        y2 = clamp_if(y2, out_clamp); y3 = clamp_if(y3, out_clamp);
+    }
 
     const float local_max = fmaxf(fmaxf(fabsf(y0), fabsf(y1)), fmaxf(fabsf(y2), fabsf(y3)));
     const uint8_t e       = mxfp8_amax_to_ue8m0(group8_max(local_max));
@@ -502,26 +528,28 @@ void launch_postnorm_res_prenorm_mxfp8(
     int32_t      dim,
     float        eps,
     cudaStream_t stream,
-    float        layer_out_scale) {
+    float        layer_out_scale,
+    ClampRange   sub_clamp,
+    ClampRange   next_clamp) {
     if (rows <= 0 || dim <= 0) return;
     const int32_t k_tiles = ((dim / 32) + 3) / 4;
     const int32_t grid    = (next_fp8_out != nullptr) ? padded_rows : rows;
     if (dim == 256) {
         postnorm_res_prenorm_mxfp8_vec4_kernel<64><<<grid, 64, 0, stream>>>(
             subblock_out, w_post, residual, w_next_pre, next_fp8_out, next_sf_out,
-            rows, dim, k_tiles, eps, layer_out_scale);
+            rows, dim, k_tiles, eps, layer_out_scale, sub_clamp, next_clamp);
     } else if (dim == 512) {
         postnorm_res_prenorm_mxfp8_vec4_kernel<128><<<grid, 128, 0, stream>>>(
             subblock_out, w_post, residual, w_next_pre, next_fp8_out, next_sf_out,
-            rows, dim, k_tiles, eps, layer_out_scale);
+            rows, dim, k_tiles, eps, layer_out_scale, sub_clamp, next_clamp);
     } else if (dim == 768) {
         postnorm_res_prenorm_mxfp8_vec4_kernel<192><<<grid, 192, 0, stream>>>(
             subblock_out, w_post, residual, w_next_pre, next_fp8_out, next_sf_out,
-            rows, dim, k_tiles, eps, layer_out_scale);
+            rows, dim, k_tiles, eps, layer_out_scale, sub_clamp, next_clamp);
     } else if (dim == 1024) {
         postnorm_res_prenorm_mxfp8_vec4_kernel<256><<<grid, 256, 0, stream>>>(
             subblock_out, w_post, residual, w_next_pre, next_fp8_out, next_sf_out,
-            rows, dim, k_tiles, eps, layer_out_scale);
+            rows, dim, k_tiles, eps, layer_out_scale, sub_clamp, next_clamp);
     } else {
         throw std::invalid_argument("launch_postnorm_res_prenorm_mxfp8 supports dim in {256, 512, 768, 1024}");
     }
@@ -535,7 +563,10 @@ void launch_fused_geglu_mxfp8(
     int32_t      rows,
     int32_t      padded_rows,
     int32_t      d_ff,
-    cudaStream_t stream) {
+    cudaStream_t stream,
+    ClampRange   gate_clamp,
+    ClampRange   up_clamp,
+    ClampRange   out_clamp) {
     if (rows <= 0 || d_ff <= 0) return;
     const int32_t k_blks  = d_ff / 32;
     const int32_t k_tiles = (k_blks + 3) / 4;
@@ -543,7 +574,8 @@ void launch_fused_geglu_mxfp8(
     constexpr int kBlock = 256;
     const int grid = static_cast<int>((total_threads + kBlock - 1) / kBlock);
     fused_geglu_mxfp8_vec4_kernel<<<grid, kBlock, 0, stream>>>(
-        gate_up, out_fp8, out_sf, rows, padded_rows, d_ff, k_blks, k_tiles);
+        gate_up, out_fp8, out_sf, rows, padded_rows, d_ff, k_blks, k_tiles,
+        gate_clamp, up_clamp, out_clamp);
     EG2_CUDA_CHECK(cudaGetLastError());
 }
 

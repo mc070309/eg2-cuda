@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
 
         auto t_load0 = Clock::now();
         eg2::LoadOptions bb_opts{!use_fp8, false, use_fp8};
-        eg2::LoadOptions mm_opts{!use_fp8, use_fp8, false};
+        eg2::LoadOptions mm_opts{!use_fp8, use_fp8, use_fp8}; // Vision: MXFP8, Audio: FP8
         eg2::LoadedModel model = eg2::load_backbone_gguf(backbone_path, bb_opts);
         if (!mmproj_path.empty()) {
             eg2::load_mmproj_gguf(mmproj_path, model, mm_opts);

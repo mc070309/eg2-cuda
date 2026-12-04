@@ -93,7 +93,9 @@ void launch_postnorm_res_prenorm_mxfp8(
     int32_t      dim,             // multiple of 32 (fast 0-SMEM path for dim = 256, 512, 768, 1024)
     float        eps,
     cudaStream_t stream,
-    float        layer_out_scale = 1.0f);
+    float        layer_out_scale = 1.0f,
+    ClampRange   sub_clamp       = ClampRange::none(),
+    ClampRange   next_clamp      = ClampRange::none());
 
 // Vectorized Fused GeGLU writing Blackwell MXFP8 (VEC32_UE8M0) directly — ZERO BF16 d_ffn_mid write!
 void launch_fused_geglu_mxfp8(
@@ -103,6 +105,9 @@ void launch_fused_geglu_mxfp8(
     int32_t      rows,
     int32_t      padded_rows,     // >= rows, multiple of 16
     int32_t      d_ff,            // multiple of 32
-    cudaStream_t stream);
+    cudaStream_t stream,
+    ClampRange   gate_clamp = ClampRange::none(),
+    ClampRange   up_clamp   = ClampRange::none(),
+    ClampRange   out_clamp  = ClampRange::none());
 
 } // namespace eg2

@@ -35,16 +35,23 @@ struct VisionLayerWeights {
     ClampRange down_in_clamp     = ClampRange::none();
     ClampRange down_out_clamp    = ClampRange::none();
 
-    // Optional Blackwell FP8 E4M3 weights (W8A8 Tensor Core path)
+    // Optional Blackwell FP8 E4M3 weights (Per-Tensor W8A8 Tensor Core path)
     Fp8Weight  qkv_fp8{};
     Fp8Weight  o_fp8{};
     Fp8Weight  gate_up_fp8{};
     Fp8Weight  down_fp8{};
+
+    // Optional Blackwell Native MXFP8 (VEC32_UE8M0) weights (Zero-Quantization path!)
+    MxFp8Weight qkv_mxfp8{};
+    MxFp8Weight o_mxfp8{};
+    MxFp8Weight gate_up_mxfp8{};
+    MxFp8Weight down_mxfp8{};
 };
 
 struct VisionWeights {
     const bf16* patch_proj_w    = nullptr; // [D_vis, patch_size * patch_size * 3] (HWC patch layout)
     Fp8Weight   patch_proj_fp8{};
+    MxFp8Weight patch_proj_mxfp8{};
     const bf16* pos_tbl_x       = nullptr; // [pos_table_size, D_vis]
     const bf16* pos_tbl_y       = nullptr; // [pos_table_size, D_vis]
     std::vector<VisionLayerWeights> layers;
@@ -57,8 +64,13 @@ struct VisionWeights {
     ClampRange  mm_proj_out_clamp = ClampRange::none();
 
     bool has_fp8() const noexcept {
-        return patch_proj_fp8.data != nullptr &&
+        return patch_proj_w != nullptr &&
                !layers.empty() && layers[0].qkv_fp8.data != nullptr;
+    }
+
+    bool has_mxfp8() const noexcept {
+        return patch_proj_w != nullptr &&
+               !layers.empty() && layers[0].qkv_mxfp8.data != nullptr;
     }
 };
 
@@ -115,11 +127,18 @@ public:
                  GpuArena&                          workspace,
                  cudaStream_t                       stream) const;
 
-    // Full-Stack Blackwell FP8 E4M3 (W8A8 GEMM + 2D RoPE FP8 + m16n8k32 FlashAttention) path!
+    // Full-Stack Blackwell FP8 E4M3 (Per-Tensor W8A8 GEMM + 2D RoPE FP8 + m16n8k32 FlashAttention) path
     void forward_fp8(const std::vector<VisionItemDesc>& items,
                      bf16*                              backbone_inp,
                      GpuArena&                          workspace,
                      cudaStream_t                       stream) const;
+
+    // Blackwell Native Zero-Quantization MXFP8 (VEC32_UE8M0) ViT path:
+    // 0 standalone quantize kernels inside all ViT layers + 32-element micro-scaling for outlier immunity!
+    void forward_mxfp8(const std::vector<VisionItemDesc>& items,
+                       bf16*                              backbone_inp,
+                       GpuArena&                          workspace,
+                       cudaStream_t                       stream) const;
 
 private:
     ModelConfig         cfg_;
