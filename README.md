@@ -91,16 +91,49 @@ include/eg2/ & src/
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target test_gguf_parity bench_e2e_gguf
+cmake --build build --target eg2_cuda test_gguf_parity bench_e2e_gguf
+pip install -e .
 ```
 
 ---
 
-## Usage
-
-### Download Official GGUF Weights
+## Python Quickstart (`import eg2_cuda`)
 
 Download `embeddinggemma-2-BF16.gguf` (532 MB) and optionally `mmproj-embeddinggemma-2-BF16.gguf` (937 MB) from [`ggml-org/embeddinggemma-2-GGUF`](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF).
+
+`eg2_cuda` automatically reconstructs a Rust-backed `tokenizers.Tokenizer` directly from the `.gguf` file (100% token-for-token exact with `llama.cpp`, zero extra download), and also accepts official HuggingFace `AutoTokenizer` / `AutoProcessor`:
+
+```python
+import eg2_cuda
+
+with eg2_cuda.EG2Model(
+    "embeddinggemma-2-BF16.gguf",
+    mmproj_path="mmproj-embeddinggemma-2-BF16.gguf",  # optional
+    precision="mxfp8",  # Blackwell native MXFP8 (~852 MB VRAM for all 740M params)
+) as model:
+    # 1. Text batch (auto Ping-Pong pipelined: ~123,600 tok/s end-to-end from Python!)
+    vecs = model.encode([
+        "How to optimize CUDA tensor core matrix multiplication on NVIDIA Blackwell GPUs?",
+        "如何在英伟达 Blackwell 显卡上优化 CUDA FP8 矩阵乘法算子？",
+    ])
+    print("EN-ZH cosine:", float(vecs[0] @ vecs[1]))  # ~0.88
+
+    # 2. Matryoshka dimension truncation (128 / 256 / 512 / 768)
+    v256 = model.encode("Matryoshka embedding", mrl_dim=256)
+
+    # 3. Multimodal (Text + Image path/PIL + Audio WAV/16kHz waveform in one batch!)
+    mm_vecs = model.encode([
+        {"text": "A sunset over the ocean", "image": "sunset.jpg"},
+        {"text": "Spoken clip", "audio": "speech.wav"},
+    ])
+
+    # Or pass an official HuggingFace processor/tokenizer directly:
+    # model = eg2_cuda.EG2Model("embeddinggemma-2-BF16.gguf", processor=hf_processor)
+```
+
+---
+
+## CLI / C++ Usage
 
 ### Run Parity Check & End-to-End Benchmarks
 

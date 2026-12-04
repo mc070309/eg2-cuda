@@ -36,6 +36,7 @@ target_include_directories(eg2_core
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+set_target_properties(eg2_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_link_libraries(eg2_core
     PUBLIC
@@ -178,4 +179,14 @@ if(MSVC)
     target_compile_options(bench_e2e_gguf PRIVATE
         $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8>
     )
+endif()
+
+# Shared C ABI library for Python (ctypes) / C / Rust / Go bindings
+add_library(eg2_cuda SHARED
+    src/c_api.cpp
+)
+target_link_libraries(eg2_cuda PRIVATE eg2_core)
+target_compile_definitions(eg2_cuda PRIVATE EG2_CUDA_BUILD_SHARED)
+if(MSVC)
+    target_compile_options(eg2_cuda PRIVATE /W4 /O2 /utf-8)
 endif()

@@ -58,11 +58,11 @@ struct ModelConfig {
         return ((layer_idx + 1) % swa_pattern) != 0;
     }
 
-    // Special boundary token IDs (configurable from model metadata)
-    int32_t boi_token_id     = 255999; // <start_of_image>
-    int32_t eoi_token_id     = 256000; // <end_of_image>
-    int32_t boa_token_id     = 256001; // <start_of_audio>
-    int32_t eoa_token_id     = 256002; // <end_of_audio>
+    // Special boundary token IDs (verified from official ggml-org/embeddinggemma-2-GGUF)
+    int32_t boi_token_id     = 255999; // <|image>
+    int32_t eoi_token_id     = 258882; // <image|>
+    int32_t boa_token_id     = 256000; // <|audio>
+    int32_t eoa_token_id     = 258883; // <audio|>
 
     // Vision Tower (gemma4v)
     int32_t vision_hidden_size       = 768;

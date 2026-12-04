@@ -33,6 +33,8 @@ llama_ref_*.txt
 # Python & IDE
 __pycache__/
 *.pyc
+*.egg-info/
+dist/
 .vscode/
 .vs/
 .idea/
